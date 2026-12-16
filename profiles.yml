@@ -1,0 +1,8 @@
+metroeats_dbt:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: /content/drive/MyDrive/metroeats_m3/metroeats.duckdb
+      schema: main
+      threads: 4
