@@ -1,6 +1,6 @@
 # MetroEats Analytics Pipeline (dbt + DuckDB + Tableau)
 
-ALY 6620 Final Project, Milestones 1–4.
+ALY 6600 Final Project, Milestones 1–4.
 
 This is an end-to-end analytics pipeline for **MetroEats**, a food-delivery marketplace. Five raw CSV extracts are profiled, loaded into DuckDB, transformed with dbt into a Kimball star schema, tested, and served to a Tableau dashboard that answers revenue, partner and customer-loyalty questions.
 
