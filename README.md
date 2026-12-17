@@ -4,7 +4,7 @@ ALY 6600 Final Project, Milestones 1–4.
 
 This is an end-to-end analytics pipeline for **MetroEats**, a food-delivery marketplace. Five raw CSV extracts are profiled, loaded into DuckDB, transformed with dbt into a Kimball star schema, tested, and served to a Tableau dashboard that answers revenue, partner and customer-loyalty questions.
 
-> **Dashboard:** `<Tableau Public link>`  ·  **Recording:** `<video link>`
+> **Dashboard:** [MetroEats Marketplace Performance on Tableau Public](https://public.tableau.com/app/profile/lizhi.wu/viz/6600final/MetroEatsDashboard)  
 
 ---
 
@@ -13,7 +13,7 @@ This is an end-to-end analytics pipeline for **MetroEats**, a food-delivery mark
 | | |
 |---|---|
 | **Business process** | Order line-item fulfillment and revenue on the MetroEats marketplace |
-| **Business questions** | (1) Is net revenue growing, and how do weekends compare with weekdays? (2) Which cuisines and restaurant partners drive the most commission revenue? (3) How does customer value differ by loyalty tier and location? |
+| **Business questions** | (1) Is net revenue growing, once data-quality outliers are removed? (2) Which cuisines and restaurant partners drive the most commission revenue? (3) How does customer value differ by loyalty tier and location? |
 | **Stack** | Google Colab · DuckDB · dbt-core + dbt-duckdb (dbt 1.12) · Tableau Public |
 | **Output** | 1 fact table, 5 dimensions, 1 SCD Type 2 snapshot, 21 dbt tests (20 pass + 1 data-quality warning), 3 analytical window queries, 1 dashboard |
 
@@ -143,18 +143,24 @@ The existing singular test only checks `quantity <= 0`, so it could not catch th
 
 Built in **Tableau Public** on the six mart tables, exported from DuckDB as one CSV per table (`scripts/export_marts_for_bi.py`). The tables are linked in Tableau's data model with **Relationships**, not flattened joins: `fct_order_items` sits in the center and is related to each dimension on its surrogate key. This keeps every view querying the star schema rather than the raw tables.
 
-| View | Business question | Contents |
-|---|---|---|
-| Revenue Overview | Is net revenue growing; weekend vs. weekday? | KPIs: Net Revenue, Orders (`COUNTD(order_id)`), AOV, Avg Tip; monthly trend by `is_weekend` |
-| Restaurant & Cuisine Performance | Which partners drive marketplace commission? | Commission Revenue = `net_item_revenue × commission_rate` by cuisine; Top 10 restaurants |
-| Customer Loyalty | How does customer value differ by tier and state? | Revenue per customer and order frequency by `loyalty_tier`; map by `customer_state` |
+**Live dashboard:** <https://public.tableau.com/app/profile/lizhi.wu/viz/6600final/MetroEatsDashboard>
 
-**Filters (dimension attributes):** `calendar_quarter`, `restaurant_cuisine`, `loyalty_tier`, `order_status`.
-**Revenue definition:** `Clean Net Revenue` counts only `order_status = 'DELIVERED'` rows that are not flagged by `is_quantity_outlier`. A toggle on View 1 shows raw and clean revenue side by side. Tips use `SUM(tip_amount_allocated)`.
+| View (worksheet) | Business question | Contents | Key finding |
+|---|---|---|---|
+| **KPI** | How is the marketplace doing overall? | Net revenue, delivered orders, AOV, cancellation rate, tips, inactive-partner revenue share | $81,751 clean net revenue across 2,291 orders; AOV $35.68; 11.4% of orders cancelled |
+| **Revenue Trend** | Is revenue growing? | Monthly raw vs. clean net revenue (Jan 2024 – Jan 2025; Feb 2025 is a partial month and is excluded) | Clean revenue is flat at roughly $5.4k–7.2k per month. The apparent peaks in May, Aug and Oct come only from the `quantity = 99` rows |
+| **Cuisine Commission** | Which cuisines earn MetroEats the most commission? | Commission revenue (`net_item_revenue × commission_rate`) by cuisine | Thai leads ($1,456) and Vegan trails ($944). The spread is driven more by commission rate than by sales volume |
+| **Top Restaurants** | Which partners matter most, and are they still active? | Top 10 restaurants by clean net revenue, coloured by `is_active` | The 11 inactive partners still account for 26.1% of clean revenue, which is a win-back opportunity |
+| **Loyalty Tier Value** | Does loyalty tier change customer value? | Revenue per customer and orders per customer by `loyalty_tier` | The tiers barely differ ($398–423 per customer, 11.2–11.6 orders), so the loyalty program is not visibly lifting spend or frequency |
+| **Revenue by State** | Where does revenue come from? | Filled map of clean net revenue by `customer_state` | TX is the largest market (~$15.8k), followed by WA and IL |
+
+**Interactive filters (dimension attributes):** `restaurant_cuisine` (from `dim_restaurant`) and `loyalty_tier` (from `dim_customer`), applied to all worksheets.
+
+**Revenue definition:** `Clean Net Revenue` counts only `order_status = 'DELIVERED'` rows that are not flagged by `is_quantity_outlier`. The trend view plots raw and clean revenue side by side. Tips use `SUM(tip_amount_allocated)`.
 
 *Note: the analytical queries in `queries/` were written in M3, before the outlier flag existed, so they still include flagged rows.*
 
-`<insert screenshots here>`
+![MetroEats dashboard](dashboard_screenshot.png)
 
 ## 8. Setup: run it yourself
 
