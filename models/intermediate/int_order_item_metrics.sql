@@ -20,6 +20,10 @@ SELECT
     o.line_total,
     o.discount_amount,
     o.tip_amount,
+    -- tip is recorded at order level and repeated on every line; allocate it so SUM() is correct at line grain
+    CAST(o.tip_amount / COUNT(*) OVER (PARTITION BY o.order_id) AS DECIMAL(12, 4)) AS tip_amount_allocated,
+    -- quantity 99 is a sentinel / entry error found during dashboard build (55 delivered rows, ~48% of raw revenue)
+    CASE WHEN o.quantity >= 99 THEN TRUE ELSE FALSE END AS is_quantity_outlier,
     (o.line_total - o.discount_amount) AS net_item_revenue
 FROM orders o
 LEFT JOIN menu_items m
