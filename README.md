@@ -15,7 +15,7 @@ This is an end-to-end analytics pipeline for **MetroEats**, a food-delivery mark
 | **Business process** | Order line-item fulfillment and revenue on the MetroEats marketplace |
 | **Business questions** | (1) Is net revenue growing, and how do weekends compare with weekdays? (2) Which cuisines and restaurant partners drive the most commission revenue? (3) How does customer value differ by loyalty tier and location? |
 | **Stack** | Google Colab · DuckDB · dbt-core + dbt-duckdb (dbt 1.12) · Tableau Public |
-| **Output** | 1 fact table, 5 dimensions, 1 SCD Type 2 snapshot, 20 passing dbt tests, 3 analytical window queries, 1 dashboard |
+| **Output** | 1 fact table, 5 dimensions, 1 SCD Type 2 snapshot, 21 dbt tests (20 pass + 1 data-quality warning), 3 analytical window queries, 1 dashboard |
 
 ## 2. Data sources
 
@@ -65,7 +65,7 @@ erDiagram
 
 | Table | Key | Contents |
 |---|---|---|
-| `fct_order_items` | `order_item_key` | FKs to all five dimensions. Degenerate dimensions: `order_id`, `order_status`, `payment_method`, `item_category_final`. Measures: `quantity`, `unit_price`, `line_total`, `discount_amount`, `tip_amount`, `net_item_revenue` (= `line_total − discount_amount`) |
+| `fct_order_items` | `order_item_key` | FKs to all five dimensions. Degenerate dimensions: `order_id`, `order_status`, `payment_method`, `item_category_final`. Flag: `is_quantity_outlier`. Measures: `quantity`, `unit_price`, `line_total`, `discount_amount`, `tip_amount` (order-level value repeated on each line; do not SUM), `tip_amount_allocated` (tip ÷ lines in the order; safe to SUM), `net_item_revenue` (= `line_total − discount_amount`) |
 | `dim_customer` | `customer_key` | Customer attributes plus SCD2 columns `effective_date`, `expiration_date`, `is_current` |
 | `dim_restaurant` | `restaurant_key` | Name, cuisine, city/state, `commission_rate`, `is_active` |
 | `dim_menu_item` | `menu_item_key` | Item name, category, base price |
@@ -115,7 +115,7 @@ raw.* (5 sources)
 
 ## 6. Testing strategy
 
-**20 data tests, all passing** (`dbt test` → `PASS=20 WARN=0 ERROR=0`).
+**21 data tests:** `dbt test` → `PASS=20 WARN=1 ERROR=0`. The warning is expected and is explained in *Data-quality findings* below.
 
 | Layer | Tests | Purpose |
 |---|---|---|
@@ -124,8 +124,20 @@ raw.* (5 sources)
 | Marts – integrity (3) | `not_null` + `relationships` on `fct_order_items.customer_key`; `relationships` on `restaurant_key` | No orphaned fact rows; every line item maps to a customer version and a restaurant |
 | Marts – SCD (1) | `accepted_values` `is_current ∈ {'Y','N'}` | Guarantees a clean filter value for BI "current customer" rollups |
 | Singular (1) | `tests/assert_valid_order_item_metrics.sql` | No `quantity <= 0` and no negative `line_total` in the fact |
+| Singular, `severity: warn` (1) | `tests/warn_quantity_outliers.sql` | Flags rows where `is_quantity_outlier` is true. It currently returns **62 rows**, so new bad extracts are surfaced without blocking the build |
 
-`restaurant_key` has `relationships` but no `not_null` test, which is intentional. The `relationships` test ignores nulls, so the pair can't hide a missing key together. See the limitations below.
+Note that a `relationships` test ignores null keys, so `restaurant_key` (which has no `not_null`) could still be null without failing. See the limitations below.
+
+### Data-quality findings (Milestone 4)
+
+These two issues came to light while the dashboard was being built. Both were fixed in the pipeline itself, not just patched in the BI layer:
+
+| Finding | Evidence | Business impact if ignored | Fix |
+|---|---|---|---|
+| **Sentinel quantity `99`** | 62 line items have `quantity = 99`, 55 of them on delivered orders; every other line has 1–3 | Those 55 rows (about 1% of delivered lines) carried **$74.9k of $156.6k (48%)** of delivered net revenue. Left in, they inflate AOV from **$35.7 to $68.0**, create fake "peak months" (May, Aug, Oct), and make Dessert look like the top category | `is_quantity_outlier` flag in `int_order_item_metrics`, plus a warn-level test. The dashboard excludes flagged rows by default |
+| **Order-level tip at line grain** | In all 1,579 multi-item orders, `tip_amount` is identical on every line | `SUM(tip_amount)` reports **$11.2k** of tips on delivered orders when the true total is **$5.8k**, nearly double | `tip_amount_allocated` = tip ÷ number of lines in the order, so it can be summed safely at line grain |
+
+The existing singular test only checks `quantity <= 0`, so it could not catch the second kind of bad value, a value that is too large. That gap is why the warn test was added.
 
 ## 7. Dashboard
 
@@ -138,7 +150,9 @@ Built in **Tableau Public** on the six mart tables, exported from DuckDB as one 
 | Customer Loyalty | How does customer value differ by tier and state? | Revenue per customer and order frequency by `loyalty_tier`; map by `customer_state` |
 
 **Filters (dimension attributes):** `calendar_quarter`, `restaurant_cuisine`, `loyalty_tier`, `order_status`.
-**Revenue definition:** excludes `order_status` in (`CANCELLED`, `CANCELED`, `REFUNDED`), matching the analytical queries.
+**Revenue definition:** `Clean Net Revenue` counts only `order_status = 'DELIVERED'` rows that are not flagged by `is_quantity_outlier`. A toggle on View 1 shows raw and clean revenue side by side. Tips use `SUM(tip_amount_allocated)`.
+
+*Note: the analytical queries in `queries/` were written in M3, before the outlier flag existed, so they still include flagged rows.*
 
 `<insert screenshots here>`
 
@@ -184,7 +198,7 @@ Built in **Tableau Public** on the six mart tables, exported from DuckDB as one 
 4. **Run the analytical queries:** execute `queries/window_query_*.sql` against `metroeats.duckdb`, using `duckdb.connect(..., read_only=True)`.
 5. **Refresh the dashboard data:** run `scripts/export_marts_for_bi.py`, with `DB_PATH` and `OUT_DIR` set to `/content/metroeats/...`. Download the six CSVs, then in Tableau choose *Data → Replace Data Source*.
 
-**Expected result:** 12 models and 1 snapshot built, and 20/20 tests passing.
+**Expected result:** 12 models and 1 snapshot built; `dbt test` reports `PASS=20 WARN=1 ERROR=0` (the warning is the known quantity-outlier check).
 
 `notebooks/metroeats_pipeline.ipynb` is the original development notebook. It keeps the project on Google Drive and includes the debugging iterations described in section 5.
 
@@ -194,6 +208,8 @@ Built in **Tableau Public** on the six mart tables, exported from DuckDB as one 
 - **Surrogate keys are not stable across rebuilds.** Keys are generated with `ROW_NUMBER()`, so a full rebuild with new data can reassign them. That is fine for full-refresh tables queried together, but downstream extracts must be refreshed together. A hash key (e.g. `dbt_utils.generate_surrogate_key`) would be the production fix.
 - **Raw load happens outside dbt.** The CSVs are loaded by a Python cell, not `dbt seed` or an orchestrator, so the pipeline is a manual, notebook-driven batch.
 - **Some FK tests are missing.** `menu_item_key`, `driver_key` and `date_key` have no `relationships` / `not_null` tests, and `restaurant_key` has no `not_null`. Line items with an unmatched item, driver or date would surface as nulls rather than failing the build.
+- **Outliers are flagged, not removed.** The 62 `quantity = 99` rows stay in the fact table with `is_quantity_outlier = true`. Whether they are entry errors or real bulk orders cannot be confirmed from the source data, so excluding them is a reporting choice. Any SQL that skips the flag will over-state revenue.
+- **The tip allocation is an approximation.** Splitting the tip evenly across lines keeps order totals correct, but per-item tip figures are not meaningful.
 - **Denormalized attributes in orders.** `fp_orders.csv` carries its own copies of customer, restaurant and item attributes. The model uses the master files for dimension attributes, so values typed into orders that disagree with the masters are not reflected.
 - **The dashboard is an extract, not live.** Tableau reads CSV exports of the marts, so it is only as fresh as the last export.
 - **Revenue excludes cancelled and refunded orders.** Fees, delivery charges and driver payouts are not in the source data, so "commission revenue" is an estimate: `net_item_revenue × commission_rate`.
@@ -205,4 +221,4 @@ Built in **Tableau Public** on the six mart tables, exported from DuckDB as one 
 - **M1 – Profiling:** profiled five CSVs, loaded them into DuckDB `raw`, identified casing, null and numeric issues.
 - **M2 – Design:** designed the Kimball star schema at line-item grain, with SCD2 on customers.
 - **M3 – Build:** implemented staging, intermediate, snapshot and marts in dbt-duckdb, added 20 tests and 3 window-function queries, and resolved DuckDB SQL and snapshot-ordering issues.
-- **M4 – Deliver:** dashboard on the star schema, this README, and the recorded walkthrough.
+- **M4 – Deliver:** built the dashboard on the star schema. The build surfaced the `quantity = 99` outliers and the tip grain mismatch, so both were fixed in dbt (outlier flag + warn test, allocated tip). Then wrote this README and recorded the walkthrough.
