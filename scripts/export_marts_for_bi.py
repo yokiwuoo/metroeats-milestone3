@@ -1,12 +1,12 @@
 """Export MetroEats star-schema mart tables from DuckDB to CSV for Tableau / Power BI.
 
-Run in Colab after `dbt run`. Save as scripts/export_marts_for_bi.py in the repo.
+Run after `dbt run`. Paths assume the repo is cloned to /content/metroeats (see README section 8).
 """
 import os
 import duckdb
 
-DB_PATH = "/content/drive/MyDrive/metroeats_m3/metroeats.duckdb"
-OUT_DIR = "/content/drive/MyDrive/metroeats_m3/bi_exports"
+DB_PATH = "/content/metroeats/metroeats.duckdb"
+OUT_DIR = "/content/metroeats/bi_exports"
 TABLES = [
     "fct_order_items",
     "dim_customer",
