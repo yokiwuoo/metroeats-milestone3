@@ -14,12 +14,14 @@ SELECT
     m.order_status,
     m.payment_method,
     m.item_category_final,
+    m.is_quantity_outlier,
     m.order_datetime,
     m.quantity,
     m.unit_price,
     m.line_total,
     m.discount_amount,
     m.tip_amount,
+    m.tip_amount_allocated,
     m.net_item_revenue
 FROM {{ ref('int_order_item_metrics') }} m
 LEFT JOIN {{ ref('dim_customer') }} c
