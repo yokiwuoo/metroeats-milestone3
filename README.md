@@ -144,32 +144,49 @@ Built in **Tableau Public** on the six mart tables, exported from DuckDB as one 
 
 ## 8. Setup: run it yourself
 
-**Prerequisites:** a Google account (Colab + Drive). Nothing to install locally.
+**Prerequisites:** a Google account for Colab. Nothing to install locally. The steps below work in any Python 3 environment; only the paths change.
 
-1. **Clone or download** this repository and upload the folder to Google Drive as `MyDrive/metroeats_m3/`.
-2. **Open** `notebooks/metroeats_pipeline.ipynb` in Colab and mount Drive:
+1. **Clone the repository and point dbt at a local DuckDB file:**
    ```python
-   from google.colab import drive
-   drive.mount('/content/drive')
+   !git clone https://github.com/yokiwuoo/metroeats-milestone3.git /content/metroeats
+   %cd /content/metroeats
+
+   import re
+   p = open("profiles.yml").read()
+   p = re.sub(r"path:.*", "path: /content/metroeats/metroeats.duckdb", p)
+   open("profiles.yml", "w").write(p)
    ```
-3. **Load raw data:** run the first cell. It creates the `raw` schema in `metroeats.duckdb` and loads the five CSVs with `read_csv_auto`.
-4. **Install dbt and build the pipeline:**
+   `profiles.yml` defines a DuckDB target with schema `main` and no credentials. The database file is created on first run.
+2. **Load the raw data** into the `raw` schema:
+   ```python
+   import duckdb
+   base = "/content/metroeats"
+   con = duckdb.connect(f"{base}/metroeats.duckdb")
+   con.execute("CREATE SCHEMA IF NOT EXISTS raw;")
+   for tbl, f in {"orders": "fp_orders.csv", "customers": "fp_customers.csv",
+                  "restaurants": "fp_restaurants.csv", "menu_items": "fp_menu_items.csv",
+                  "drivers": "fp_drivers.csv"}.items():
+       con.execute(f"CREATE OR REPLACE TABLE raw.{tbl} AS "
+                   f"SELECT * FROM read_csv_auto('{base}/data/{f}', header=True);")
+   con.close()
+   ```
+3. **Install dbt and build the pipeline:**
    ```bash
    %%bash
-   pip install -q dbt-core dbt-duckdb duckdb
-   cd /content/drive/MyDrive/metroeats_m3
-   dbt debug    --profiles-dir .
+   pip install -q dbt-core dbt-duckdb
+   cd /content/metroeats
    dbt run      --profiles-dir . --select path:models/staging   # staging must exist before the snapshot
    dbt snapshot --profiles-dir .
    dbt run      --profiles-dir .
    dbt test     --profiles-dir .
    dbt docs generate --profiles-dir .
    ```
-   `profiles.yml` points to `/content/drive/MyDrive/metroeats_m3/metroeats.duckdb` with schema `main`. Edit `path` if your folder is somewhere else.
-5. **Run the analytical queries:** `queries/window_query_*.sql`, from the notebook with `duckdb.connect(db_path, read_only=True)`.
-6. **Refresh the dashboard data:** run `scripts/export_marts_for_bi.py` in Colab, download the six CSVs, then in Tableau choose *Data → Replace Data Source* (or re-point each table).
+4. **Run the analytical queries:** execute `queries/window_query_*.sql` against `metroeats.duckdb`, using `duckdb.connect(..., read_only=True)`.
+5. **Refresh the dashboard data:** run `scripts/export_marts_for_bi.py`, with `DB_PATH` and `OUT_DIR` set to `/content/metroeats/...`. Download the six CSVs, then in Tableau choose *Data → Replace Data Source*.
 
-Expected result: 12 models and 1 snapshot built, 20/20 tests passing.
+**Expected result:** 12 models and 1 snapshot built, and 20/20 tests passing.
+
+`notebooks/metroeats_pipeline.ipynb` is the original development notebook. It keeps the project on Google Drive and includes the debugging iterations described in section 5.
 
 ## 9. Assumptions and limitations
 
@@ -180,7 +197,7 @@ Expected result: 12 models and 1 snapshot built, 20/20 tests passing.
 - **Denormalized attributes in orders.** `fp_orders.csv` carries its own copies of customer, restaurant and item attributes. The model uses the master files for dimension attributes, so values typed into orders that disagree with the masters are not reflected.
 - **The dashboard is an extract, not live.** Tableau reads CSV exports of the marts, so it is only as fresh as the last export.
 - **Revenue excludes cancelled and refunded orders.** Fees, delivery charges and driver payouts are not in the source data, so "commission revenue" is an estimate: `net_item_revenue × commission_rate`.
-- **Colab is ephemeral.** Each new session must reinstall dbt. DuckDB allows only one writer at a time, so close notebook connections (`con.close()`) before running dbt.
+- **Colab is ephemeral.** Each new session must re-clone the repo, reinstall dbt, and rebuild the database. DuckDB allows only one writer at a time, so close notebook connections (`con.close()`) before running dbt.
 - **Synthetic course dataset.** The data covers 2024 orders from a fixed extract; findings illustrate the method and are not market conclusions.
 
 ## 10. Milestone evolution
